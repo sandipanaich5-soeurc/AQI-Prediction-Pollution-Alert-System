@@ -6,11 +6,14 @@ import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import lru_cache
+from html import escape
 from typing import Annotated
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from conditions import IST, category, current_snapshot, point
@@ -47,6 +50,14 @@ async def lifespan(app):
         raise
     app.state.cache = {}
     app.state.locks = {city: asyncio.Lock() for city in CITIES}
+    app.state.history = lru_cache(maxsize=32)(history_bytes)
+    # Keep the slow-feed preview off the API request budget. Only public,
+    # dated station readings go into this static page, never live observations.
+    previews = {city: station_preview(city) for city in CITIES}
+    encoded = escape(JSONResponse(previews).body.decode(), quote=False)
+    page = (ROOT / "dashboard.html").read_text(encoding="utf-8")
+    app.state.page = page.replace("<!-- station previews -->",
+                                  f'<template id="station-previews">{encoded}</template>').encode()
     app.state.minute = -1
     app.state.clients = {}
     yield
@@ -79,6 +90,14 @@ def allow_api_request(request):
     return True
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exc):
+    # Avoid reflecting arbitrary input strings in FastAPI's validation response.
+    detail = ("days must be an integer between 1 and 365"
+              if request.url.path.startswith("/api/history/") else "Invalid request")
+    return JSONResponse({"detail": detail}, status_code=422)
+
+
 @app.middleware("http")
 async def protect(request: Request, call_next):
     api = request.url.path.startswith("/api/")
@@ -86,6 +105,8 @@ async def protect(request: Request, call_next):
         if api and not allow_api_request(request):
             response = JSONResponse({"detail": "Please retry shortly"}, status_code=429,
                                     headers={"Retry-After": "60"})
+        elif api and len(request.scope["query_string"]) > 1024:
+            response = JSONResponse({"detail": "Query too long"}, status_code=414)
         else:
             response = await call_next(request)
     except Exception:
@@ -94,12 +115,17 @@ async def protect(request: Request, call_next):
     response.headers.update(SECURITY_HEADERS)
     if api or response.status_code >= 400:
         response.headers["Cache-Control"] = "no-store"
+    elif response.status_code == 200 and request.method == "GET" and (
+            request.url.path == "/" or request.url.path.startswith("/assets/")):
+        # Only deployment assets are public and identical for every visitor.
+        response.headers["Cache-Control"] = "public, max-age=0, must-revalidate"
+        response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=86400"
     return response
 
 
 @app.get("/")
 async def dashboard():
-    return FileResponse(ROOT / "dashboard.html", headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(app.state.page)
 
 
 def archive(city):
@@ -131,7 +157,12 @@ async def snapshot(city):
         hour = datetime.now(IST).replace(minute=0, second=0, microsecond=0)
         if cached and cached["until"] > time.monotonic() and cached["hour"] == hour:
             return cached["data"]
-        data, weather = await current_snapshot(city)
+        try:
+            data, weather = await asyncio.wait_for(current_snapshot(city), timeout=24)
+        except Exception:
+            # The dated fallback also prevents every waiter retrying a failed feed.
+            LOGGER.exception("Current conditions unavailable for %s", city)
+            data, weather = None, {}
         if data is None:
             data = historical_snapshot(rows, weather)
         data["status"].update(city=city, checked_at=datetime.now(IST).isoformat(timespec="seconds"))
@@ -139,6 +170,7 @@ async def snapshot(city):
         complete = (status["source"] == "realtime" and status["aqi_basis"] == "multi_pollutant"
                     and status.get("temp") is not None and status.get("pm10") is not None)
         lifetime = 300 if complete else 60
+        data["prediction_lock"] = asyncio.Lock()
         app.state.cache[city] = {"until": time.monotonic() + lifetime, "hour": hour, "data": data}
         return data
 
@@ -164,15 +196,44 @@ def forecast(city, data):
 
 
 async def prediction(city, data):
-    async with app.state.locks[city]:
-        if "forecast" not in data:
+    # Do not make status-only visitors wait for CPU-bound model work.
+    async with data["prediction_lock"]:
+        if "forecast" in data:
+            return data["forecast"]
+        if data.get("retry_after", 0) > time.monotonic():
+            raise HTTPException(*data["forecast_error"])
+        try:
             data["forecast"] = await asyncio.to_thread(forecast, city, data)
+        except HTTPException as exc:
+            data["forecast_error"] = (exc.status_code, exc.detail)
+        except Exception:
+            LOGGER.exception("Forecast unavailable for %s", city)
+            data["forecast_error"] = (500, "Internal error")
+        if "forecast" not in data:
+            data["retry_after"] = time.monotonic() + 60
+            raise HTTPException(*data["forecast_error"])
+        data.pop("dashboard_body", None)
         return data["forecast"]
 
 
 @app.get("/api/status/{city}")
 async def get_status(city: str):
     return (await snapshot(city))["status"]
+
+
+@app.get("/api/compare")
+async def compare_cities():
+    # Fetch only the four configured cities. A partial failure leaves the
+    # remaining rows usable and no exception text goes to the dashboard.
+    async def status(city):
+        try:
+            return await get_status(city)
+        except Exception:
+            LOGGER.exception("Comparison unavailable for %s", city)
+            return None
+
+    readings = await asyncio.gather(*(status(city) for city in CITIES))
+    return JSONResponse(dict(zip(CITIES, readings)))
 
 
 @app.get("/api/forecast/{city}")
@@ -187,37 +248,50 @@ async def city_dashboard(city: str):
     try:
         outlook = await prediction(city, data)
     except HTTPException as exc:
-        if exc.status_code != 503:
+        if exc.status_code not in (500, 503):
             raise
-        LOGGER.info("Insufficient air data to forecast for %s", city)
         outlook = None
-    except Exception:
-        LOGGER.exception("Forecast unavailable for %s", city)
-        outlook = None
-    return {"status": data["status"], "daily": data["daily"], "hourly": data["hourly"],
-            "forecast": outlook}
+    # Reuse immutable JSON only, never an HTTP response or visitor headers.
+    if "dashboard_body" not in data:
+        data["dashboard_body"] = JSONResponse({
+            "status": data["status"], "daily": data["daily"], "hourly": data["hourly"],
+            "forecast": outlook,
+        }).body
+    return Response(data["dashboard_body"], media_type="application/json")
+
+
+def history_bytes(city, days):
+    rows = archive(city)[-days:]
+    return JSONResponse({
+        "dates": [r["date"].isoformat() for r in rows],
+        **{k: [r[k] for r in rows] for k in (*TARGETS, "temp")},
+        "station": rows[-1]["station"], "source": "historical",
+    }).body
 
 
 @app.get("/api/history/{city}")
 async def get_history(city: str, days: Annotated[int, Query(ge=1, le=365)] = 90):
-    rows = archive(city)[-days:]
-    return {"dates": [r["date"].isoformat() for r in rows],
-            **{k: [r[k] for r in rows] for k in (*TARGETS, "temp")},
-            "station": rows[-1]["station"], "source": "historical"}
+    return Response(app.state.history(city, days), media_type="application/json")
 
 
-@app.get("/api/archive/{city}")
-async def station_snapshot(city: str):
-    """A dated, local view while an external feed is loading or unreachable."""
+def station_preview(city):
     data = historical_snapshot(archive(city), {})
     return {"status": dict(data["status"], city=city), "hourly": [],
             "daily": data["daily"], "forecast": None}
 
 
+@app.get("/api/archive/{city}")
+async def station_snapshot(city: str):
+    """A dated, local view while an external feed is loading or unreachable."""
+    return station_preview(city)
+
+
 @app.get("/api/realtime-status")
 async def get_realtime_status():
+    hour = datetime.now(IST).replace(minute=0, second=0, microsecond=0)
     active = [city for city, cached in app.state.cache.items()
-              if cached["until"] > time.monotonic() and cached["data"]["status"]["source"] == "realtime"]
+              if cached["hour"] == hour and cached["until"] > time.monotonic()
+              and cached["data"]["status"]["source"] == "realtime"]
     return {"available": bool(active), "cities": list(CITIES), "current": active}
 
 

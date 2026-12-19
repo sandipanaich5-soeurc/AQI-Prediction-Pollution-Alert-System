@@ -1,5 +1,6 @@
 # Only the FastAPI application and its runtime data belong in this build.
 /aerosense-web/
+/tests/
 /legacy-dashboard/
 /models/*_rf_model.pkl
 /analyze_data.py

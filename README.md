@@ -6,6 +6,8 @@ All dates and times use Indian Standard Time.
 
 ## Deploy on Vercel from GitHub
 
+[Open the Vercel dashboard](https://aqi-prediction-pollution-alert-syst.vercel.app/).
+
 Import this repository from GitHub in [Vercel](https://vercel.com/new).
 Use the repository root (`./`), the **FastAPI** preset and default install,
 build and output settings. Keep `main` as the production branch.
@@ -27,6 +29,20 @@ and 6,000 requests per minute per running Python instance. These counters
 reset on restart and are independent across instances. For a site-wide
 limit, use Vercel Firewall. Only deploy trusted model files. The server
 loads the trained joblib model from the repository at startup.
+
+### Check concurrent requests locally
+
+Run `.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v` from
+the project root. The checks use the actual model, simulated weather and
+one FastAPI instance. They exercise 100 simultaneous city requests followed
+by 100 four-city comparisons from one address, forecast failure and recovery,
+rate limits, and response headers. They make no requests to the live site.
+
+The dashboard uses one `/api/compare` request for all four cities. Each
+instance reuses city observations, forecast results and encoded JSON.
+Failed forecasts can retry after 60 seconds or when the observation changes.
+The CDN may cache the public page and static assets. API responses and
+errors remain uncached by browsers and the CDN.
 
 ## Existing public dashboard
 

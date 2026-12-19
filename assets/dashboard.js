@@ -48,10 +48,23 @@ const settings = {
   desktop: read('desktop') === 'true'
 };
 
-async function get(path) {
+const pendingReads = new Map();
+async function requestData(path) {
   const response = await fetch('/api/' + path, { cache: 'no-store', signal: AbortSignal.timeout(30000) });
+  // Older standalone exports expose only the individual city routes.
+  if (path === 'compare' && response.status === 404) {
+    const rows = await Promise.allSettled(cities.map(name => get('status/' + name)));
+    return Object.fromEntries(cities.map((name, i) => [name, rows[i].value]));
+  }
   if (!response.ok) throw new Error('Data unavailable');
   return response.json();
+}
+
+function get(path) {
+  if (!pendingReads.has(path)) {
+    pendingReads.set(path, requestData(path).finally(() => pendingReads.delete(path)));
+  }
+  return pendingReads.get(path);
 }
 
 function renderOverview(s) {
@@ -138,13 +151,12 @@ function forecastView() {
 async function loadComparison() {
   const request = ++comparisonRequest;
   if (!$('compare').querySelector('table')) $('compare').innerHTML = empty('Checking conditions in all four cities…');
-  const results = await Promise.allSettled(cities.map(name => get('status/' + name)));
+  const comparison = await get('compare').catch(() => ({}));
   if (request !== comparisonRequest) return;
-  const comparison = results.map(result => result.value);
   $('compare').innerHTML = '<h2>City comparison</h2><p class="caption">Check each reading’s source and time before comparing. Select a city to see its overview.</p>'
     + table(['City', 'Air reading · IST', 'Index', 'Category', 'PM₂.₅ · µg/m³', 'PM₁₀ · µg/m³', 'Temperature'],
-      cities.map((name, i) => {
-        const s = comparison[i];
+      cities.map(name => {
+        const s = comparison[name];
         const link = `<td><button data-city="${name}">${name} ${icon('arrow')}</button></td>`;
         if (!s) return `<tr>${link}<td colspan="6">Couldn’t load data. Try refreshing.</td></tr>`;
         const label = s.source === 'historical' ? 'Station archive' : stale(s) ? 'Last estimate' : 'Hourly estimate';
@@ -379,6 +391,16 @@ function render() {
   updateAlerts();
 }
 
+let previews;
+async function archivePreview(name) {
+  const template = $('station-previews');
+  if (template) {
+    previews ??= JSON.parse(template.content.textContent);
+    if (previews[name]) return previews[name];
+  }
+  return get('archive/' + name);
+}
+
 async function loadCity() {
   clearTimeout(retryTimer);
   const request = ++generation;
@@ -389,7 +411,7 @@ async function loadCity() {
   // A local, explicitly dated preview keeps the view usable during provider delays.
   const preview = !data && setTimeout(async () => {
     try {
-      const result = await get('archive/' + name);
+      const result = await archivePreview(name);
       if (request !== generation || data) return;
       data = result;
       render();
@@ -406,7 +428,7 @@ async function loadCity() {
     failed = true;
     if (!data) {
       try {
-        const backup = await get('archive/' + name);
+        const backup = await archivePreview(name);
         if (request === generation) data = backup;
       } catch { /* Show the offline notice and retry control. */ }
     }
@@ -416,9 +438,9 @@ async function loadCity() {
       pending = false;
       render();
       const status = data?.status;
-      if (failed || data?.forecast_limited || status?.source !== 'realtime' || status.aqi_basis !== 'multi_pollutant'
+      if (failed || !data?.forecast || status?.source !== 'realtime' || status.aqi_basis !== 'multi_pollutant'
           || status.temp == null || status.pm10 == null) {
-        const spread = data?.forecast_limited ? Math.random() * 14000 : 0;
+        const spread = Math.random() * 14000;
         retryTimer = setTimeout(() => refresh(), 61000 + spread);
       }
     }
