@@ -1,0 +1,51 @@
+# Python environments, generated files and build output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
+dist/
+.vercel/
+*.tmp
+*.log
+server_port.txt
+/aerosense-*.tar
+
+# Credentials, workspace settings and local tools
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+.claude/
+.codex/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+/mywebapp/
+/research-paper-humanizer/
+
+# Local presentation, report and analysis materials
+/.codex-ppt-build/
+/Presentations/
+/Reports/
+/report_charts/
+/report_render_before*/
+/rendered_simplified/
+/*.docx
+/*.pptx
+/*.pdf
+/compress_report.py
+/finalize_report.py
+/generate_full_report_data.py
+/generate_report.py
+/update_report.py
+
+# The current dashboard uses models/aircast.joblib
+/legacy-dashboard/
+/models/*_rf_model.pkl

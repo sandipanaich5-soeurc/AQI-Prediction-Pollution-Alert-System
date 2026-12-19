@@ -1,0 +1,24 @@
+# Only the FastAPI application and its runtime data belong in this build.
+/aerosense-web/
+/legacy-dashboard/
+/models/*_rf_model.pkl
+/analyze_data.py
+/eval_final.py
+/export_site.py
+/START.bat
+/Reports/
+/Presentations/
+/report_charts/
+/research-paper-humanizer/
+/mywebapp/
+/.venv/
+/.claude/
+/.codex/
+/.codex-ppt-build/
+__pycache__/
+*.pyc
+*.tar
+*.docx
+*.pptx
+*.tmp
+.env*

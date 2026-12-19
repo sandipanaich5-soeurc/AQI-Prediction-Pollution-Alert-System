@@ -1,0 +1,6 @@
+# The trained model checks the exact CSV bytes at startup.
+cleaned_data/all_cities_with_aqi.csv -text whitespace=cr-at-eol
+*.joblib binary
+*.bin binary
+*.pkl binary
+*.bat text eol=crlf

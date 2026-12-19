@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#087c80">
+  <title>AeroSense · Air quality & weather</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/wind.svg">
+  <link rel="stylesheet" href="/assets/dashboard.css">
+  <script type="module" src="/assets/dashboard.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap mast">
+      <a href="#overview" class="brand"><img src="/assets/wind.svg" width="41" height="41" alt="">Aero<span>Sense</span></a>
+      <nav aria-label="Dashboard">
+        <a href="#overview" aria-current="page"><i data-icon="grid"></i>Overview</a>
+        <a href="#forecast"><i data-icon="calendar"></i>Forecast</a>
+        <a href="#compare"><i data-icon="compare"></i>Compare</a>
+        <a href="#history"><i data-icon="history"></i>History</a>
+      </nav>
+      <div class="actions">
+        <button id="alerts" class="btn"><i data-icon="bell"></i>Alerts<span id="count" hidden></span></button>
+        <button id="theme" class="icon-btn" aria-label="Switch to dark theme"><i data-icon="moon"></i></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="toolbar">
+      <div class="location">
+        <button id="place" aria-expanded="false" aria-controls="cities"><i data-icon="pin"></i><span id="city-name">Delhi</span><i data-icon="chevron"></i></button>
+        <div id="cities" class="menu" hidden></div>
+      </div>
+      <div class="stamp">
+        <span id="feed" aria-live="polite">Connecting…</span>
+        <span id="timestamp"></span>
+        <button id="refresh" class="icon-btn" title="Refresh readings" aria-label="Refresh readings"><i data-icon="refresh"></i></button>
+      </div>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <button id="warning" class="warning" aria-live="polite" hidden></button>
+    <div id="loading" class="grid" aria-label="Loading conditions"><div class="panel shimmer"></div><div class="panel shimmer"></div></div>
+    <section id="overview" class="grid" aria-label="Current conditions" hidden>
+      <article class="panel hero">
+        <div id="scene" aria-hidden="true"></div>
+        <div class="hero-copy">
+          <h2><span id="index-title">Air quality index</span><button class="help" data-info="index" aria-label="How this index is calculated"><i data-icon="info"></i></button></h2>
+          <div class="number-line"><strong id="aqi"></strong><span id="category"></span></div>
+          <div id="main-pollutant"></div>
+          <div class="scale">
+            <div id="spectrum"><span id="pointer"></span></div>
+            <div class="ticks"><span>0</span><span>50</span><span>100</span><span>200</span><span>300</span><span>400</span><span>500</span></div>
+          </div>
+        </div>
+      </article>
+      <article class="panel weather">
+        <div class="panel-head"><h2>Weather</h2><button class="text-btn" data-info="weather">Details<i data-icon="arrow"></i></button></div>
+        <div id="weather"></div>
+      </article>
+      <article class="panel trend">
+        <div class="panel-head">
+          <h2>Air quality trend</h2>
+          <div class="controls"><select id="metric" aria-label="Chart measurement"><option value="aqi">AQI</option><option value="pm25">PM2.5</option><option value="pm10">PM10</option></select><div class="seg" id="period"></div></div>
+        </div>
+        <div id="trend-chart" class="chart"></div>
+        <div id="trend-stats" class="stats"></div>
+      </article>
+      <article class="panel pollutants">
+        <div class="panel-head"><h2>Pollutant levels</h2><button class="help" data-info="pollutants" aria-label="About pollutant levels"><i data-icon="info"></i></button></div>
+        <p class="sub" id="pollutant-period"></p>
+        <div id="pollutants"></div>
+      </article>
+      <article class="panel full">
+        <div class="panel-head"><h2 id="week-title">7-day forecast</h2><a class="text-btn" href="#forecast">View forecast<i data-icon="arrow"></i></a></div>
+        <p id="week-note" class="caption"></p>
+        <div id="week"></div>
+      </article>
+    </section>
+    <section id="forecast" class="panel" aria-label="Forecast" hidden></section>
+    <section id="compare" class="panel" aria-label="Compare cities" hidden></section>
+    <section id="history" class="panel" aria-label="Station archive" hidden>
+      <div class="panel-head"><h2>Station history</h2><div class="controls">
+        <select id="history-metric" aria-label="Archive measurement"><option value="aqi">AQI</option><option value="pm25">PM2.5</option><option value="pm10">PM10</option><option value="temp">Temperature</option></select>
+        <select id="days" aria-label="Number of station observations"><option value="30">30 readings</option><option value="90" selected>90 readings</option><option value="365">Full archive</option></select>
+      </div></div>
+      <p id="station" class="caption"></p>
+      <div class="chart" id="history-chart"></div>
+      <div class="stats" id="history-stats"></div>
+      <div id="patterns"></div>
+    </section>
+    <footer>
+      <span id="source"></span>
+      <div><a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> · <a href="https://atmosphere.copernicus.eu/" target="_blank" rel="noopener">CAMS</a> · <button data-info="index">About the index</button></div>
+    </footer>
+  </main>
+  <dialog id="modal" aria-labelledby="dialog-title">
+    <div class="panel-head"><h2 id="dialog-title"></h2><button id="close" class="icon-btn" aria-label="Close"><i data-icon="close"></i></button></div>
+    <div id="dialog-content"></div>
+  </dialog>
+  <noscript>Enable JavaScript to see city conditions and pollution alerts.</noscript>
+</body>
+</html>
